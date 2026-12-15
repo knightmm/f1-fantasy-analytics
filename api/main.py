@@ -1,23 +1,27 @@
 from fastapi import FastAPI
+from pathlib import Path
+from dotenv import load_dotenv
 import sqlite3
 import pandas as pd
 import os
 
 
+load_dotenv()
+
 app = FastAPI()
 
-PROJECT_ROOT = os.path.dirname(
-    os.path.dirname(os.path.abspath(__file__))
-)
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
-DB_PATH = os.path.join(PROJECT_ROOT, "data", "f1_fantasy.db")
+DB_PATH = Path(
+    os.getenv("DB_PATH", PROJECT_ROOT / "data" / "f1_fantasy.db")
+).resolve()
 
 
 def run_query(query, params=None):
     if params is None:
         params = []
 
-    with sqlite3.connect(DB_PATH) as con:
+    with sqlite3.connect(f"{DB_PATH.as_uri()}?mode=ro", uri=True) as con:
         df = pd.read_sql_query(query, con, params=params)
 
     # Return missing values as JSON null.
