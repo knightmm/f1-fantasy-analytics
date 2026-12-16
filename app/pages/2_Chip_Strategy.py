@@ -14,7 +14,7 @@ st.write(
 response = requests.get(
     f"{API_URL}/teams/chips",
     params={"season": 2026},
-    timeout=30,
+    timeout=120,
 )
 response.raise_for_status()
 
@@ -34,7 +34,7 @@ if championship_order:
     standings_response = requests.get(
         f"{API_URL}/teams/latest",
         params={"season": 2026},
-        timeout=30,
+        timeout=120,
     )
     standings_response.raise_for_status()
 

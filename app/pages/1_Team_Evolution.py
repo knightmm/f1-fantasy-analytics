@@ -11,7 +11,7 @@ st.title("📈 Team Evolution")
 response = requests.get(
     f"{API_URL}/teams/by-race",
     params={"season": 2026},
-    timeout=30,
+    timeout=120,
 )
 response.raise_for_status()
 

@@ -14,12 +14,14 @@ st.write(
 )
 
 # Latest team performance and finances
-response = requests.get(
-    f"{API_URL}/teams/latest",
-    params={"season": 2026},
-    timeout=30,
-)
-response.raise_for_status()
+with st.spinner("Loading league data... The server may take up to a minute to wake up."):
+    response = requests.get(
+        f"{API_URL}/teams/latest",
+        params={"season": 2026},
+        timeout=120,
+    )
+
+    response.raise_for_status()
 
 df = pd.DataFrame(response.json())
 
@@ -59,7 +61,7 @@ my_row = df[df["team_name"] == selected_team].iloc[0]
 history_response = requests.get(
     f"{API_URL}/teams/by-race",
     params={"season": 2026},
-    timeout=30,
+    timeout=120,
 )
 history_response.raise_for_status()
 
