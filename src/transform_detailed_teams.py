@@ -3,19 +3,20 @@ from urllib.parse import unquote
 
 
 def make_team_chip_usage_dataframe(team, user_guid):
+    # Internal chip ID: (API usage field, API race field, expected API value)
     chip_fields = {
-        1: ("islimitlesstaken", "limitlesstakengd"),
-        2: ("iswildcardtaken", "wildcardtakengd"),
-        3: ("isfinalfixtaken", "finalfixtakengd"),
-        4: ("isautopilottaken", "autopilottakengd"),
-        5: ("isnonigativetaken", "nonigativetakengd"),
-        6: ("isextradrstaken", "extradrstakengd"),
+        1: ("islimitlesstaken", "limitlesstakengd", 1),
+        2: ("iswildcardtaken", "is_wildcard_taken_gd_id", 1),
+        3: ("isfinalfixtaken", "finalfixtakengd", 3),
+        4: ("isautopilottaken", "autopilottakengd", 4),
+        5: ("isnonigativetaken", "nonigativetakengd", 5),
+        6: ("isextradrstaken", "extradrstakengd", 6),
     }
 
     records = []
 
-    for chip_id, (taken_field, race_field) in chip_fields.items():
-        if team[taken_field] == chip_id:
+    for chip_id, (taken_field, race_field, expected_value) in chip_fields.items():
+        if team[taken_field] == expected_value:
             records.append({
                 "season": 2026,
                 "user_guid": user_guid,
@@ -26,6 +27,7 @@ def make_team_chip_usage_dataframe(team, user_guid):
             })
 
     return pd.DataFrame(records)
+
 
 def make_detailed_team_assets_dataframe(team, user_guid, race_number):
     records = []
