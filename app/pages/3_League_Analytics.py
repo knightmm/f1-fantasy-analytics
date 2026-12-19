@@ -4,14 +4,13 @@ import plotly.express as px
 import plotly.graph_objects as go
 import requests
 
-from config import API_URL
-
+from config import API_URL, DEFAULT_TEAM
 
 st.title("📊 League Analytics")
 
 st.write(
-    "Compare how league teams spent their budget, chose their assets, "
-    "used the x2 boost and were affected by non-classifications."
+    "Explore how teams selected their assets, "
+    "used their budget and made strategic decisions."
 )
 
 SEASON = 2026
@@ -165,14 +164,56 @@ race_labels = race_order.set_index(
 df["race_label"] = df["race_number"].map(race_labels)
 
 
+# TEAM SELECTION
+
+team_options = sorted(
+    decisions_df["team_name"].dropna().unique().tolist()
+)
+
+default_index = (
+    team_options.index(DEFAULT_TEAM)
+    if DEFAULT_TEAM in team_options
+    else 0
+)
+
+selected_team = st.selectbox(
+    "Your team",
+    options=team_options,
+    index=default_index,
+    key="analytics_selected_team",
+)
+
+# VISUALISATION HELPERS
+
+HIGHLIGHT_COLOR = "#E9B44C"
+NEUTRAL_COLOR = "#64B6AC"
+
+
+def team_bar_colors(team_names):
+    return [
+        HIGHLIGHT_COLOR if name == selected_team
+        else NEUTRAL_COLOR
+        for name in team_names
+    ]
+
+
+def metric_card(column, label, value, caption=None):
+    with column:
+        with st.container(border=True, height=140):
+            st.metric(label, value)
+
+            if caption:
+                st.caption(caption)
+                
+                
 # PAGE TABS
 
-pricing_tab, selection_tab, captaincy_tab, dnf_tab = st.tabs(
+selection_tab, pricing_tab, captaincy_tab, dnf_tab = st.tabs(
     [
-        "Pricing & Value",
         "Asset Selection",
-        "Captaincy",
-        "DNFs & Non-classifications",
+        "Value for Money",
+        "x2 Boost",
+        "DNFs",
     ]
 )
 
@@ -310,7 +351,7 @@ with dnf_tab:
 
     st.subheader("Drivers responsible for penalties")
 
-    selected_team = st.selectbox(
+    nc_selected_team = st.selectbox(
         "Team",
         options=["Entire league"] + sorted(
             selections_df["team_name"].unique().tolist()
@@ -322,10 +363,10 @@ with dnf_tab:
         selections_df["total_nc_count"] > 0
     ].copy()
 
-    if selected_team != "Entire league":
+    if nc_selected_team != "Entire league":
         nc_selections = nc_selections.loc[
-            nc_selections["team_name"] == selected_team
-        ]
+        nc_selections["team_name"] == nc_selected_team
+    ]
 
     nc_selections["negative_pick"] = (
         nc_selections["detailed_weekend_points"] < 0
@@ -402,313 +443,251 @@ with dnf_tab:
 
 
 
+
 # 1 - ASSET SELECTION
 
 with selection_tab:
 
-    st.subheader("Picking the weekend’s top scorers")
-
-    st.caption(
-        "How often did each team select the highest-scoring "
-        "assets of the weekend?"
+    selection_type = st.radio(
+        "Asset type",
+        options=["DRIVER", "CONSTRUCTOR"],
+        format_func=lambda value: value.title() + "s",
+        horizontal=True,
+        key="selection_asset_type",
     )
 
-    # Combine driver and constructor data
+    is_driver = selection_type == "DRIVER"
 
-    all_selections = pd.concat(
-        [selections_df, constructor_selections_df],
-        ignore_index=True,
-    )
+    top_n = 5 if is_driver else 3
+    roster_size = 5 if is_driver else 2
+    asset_name = "driver" if is_driver else "constructor"
 
-    all_performance = pd.concat(
-        [performance_df, constructor_performance_df],
-        ignore_index=True,
-    )
+    performance = (
+        performance_df if is_driver
+        else constructor_performance_df
+    ).copy()
 
-    all_performance = all_performance.loc[
-        all_performance["detailed_weekend_points"].notna()
+    selections = (
+        selections_df if is_driver
+        else constructor_selections_df
+    ).copy()
+
+    # Rank assets by their base fantasy points each weekend
+
+    performance = performance.loc[
+        performance["detailed_weekend_points"].notna()
     ].copy()
 
-    # Rank assets within each race and asset type
-
-    all_performance["performance_rank"] = (
-        all_performance.groupby(
-            ["season", "race_number", "asset_type"]
+    performance["performance_rank"] = (
+        performance.groupby(
+            ["season", "race_number"]
         )["detailed_weekend_points"]
         .rank(method="min", ascending=False)
     )
 
-    # Attach performance ranks to original league selections
+    # Attach performance data to original team selections
 
-    ranked_selections = all_selections.loc[
-        all_selections["is_original_selection"] == 1
+    ranked_picks = selections.loc[
+        selections["is_original_selection"] == 1
     ].merge(
-        all_performance[
+        performance[
             [
                 "season",
                 "race_number",
                 "asset_id",
-                "asset_type",
                 "performance_rank",
+                "detailed_weekend_points",
             ]
         ],
-        on=[
-            "season",
-            "race_number",
-            "asset_id",
-            "asset_type",
-        ],
+        on=["season", "race_number", "asset_id"],
         how="left",
         validate="many_to_one",
+        suffixes=("", "_performance"),
     )
 
-    ranked_selections["best_asset"] = (
-        ranked_selections["performance_rank"] == 1
+    ranked_picks["best_pick"] = (
+        ranked_picks["performance_rank"] == 1
     ).astype(int)
 
-    # Did each team own the best asset that weekend?
+    ranked_picks["top_two_pick"] = (
+        ranked_picks["performance_rank"] <= 2
+    ).astype(int)
 
-    race_selection_summary = (
-        ranked_selections.groupby(
-            [
-                "season",
-                "race_number",
-                "team_name",
-                "team_no",
-                "asset_type",
-            ],
+    # Aggregate selections by team and race
+
+    race_summary = (
+        ranked_picks.groupby(
+            ["team_name", "team_no", "race_number"],
             as_index=False,
         )
         .agg(
-            selected_best=("best_asset", "max"),
+            best_selected=("best_pick", "max"),
+            top_two_picks=("top_two_pick", "sum"),
             picks=("asset_id", "size"),
+            scored_picks=("performance_rank", "count"),
+            points=("detailed_weekend_points_performance", "sum"),
         )
     )
 
-    selection_accuracy = (
-        race_selection_summary.groupby(
-            ["team_name", "team_no", "asset_type"],
-            as_index=False,
-        )
-        .agg(
-            weekends=("race_number", "nunique"),
-            best_selected=("selected_best", "sum"),
-        )
-    )
+        # Only compare weekends with complete, scored rosters
 
-    selection_accuracy["accuracy"] = (
-        100
-        * selection_accuracy["best_selected"]
-        / selection_accuracy["weekends"]
-    )
-
-    selection_accuracy["Asset"] = (
-        selection_accuracy["asset_type"]
-        .map({
-            "DRIVER": "Best driver",
-            "CONSTRUCTOR": "Best constructor",
-        })
-    )
-
-    accuracy_matrix = selection_accuracy.pivot(
-        index=["team_name", "team_no"],
-        columns="Asset",
-        values="accuracy",
-    ).reset_index()
-
-    accuracy_matrix["rank"] = (
-        accuracy_matrix["Best driver"]
-        .rank(method="min", ascending=False)
-        .astype(int)
-    )
-
-    accuracy_matrix["team_label"] = (
-        accuracy_matrix["rank"].astype(str)
-        + ". "
-        + accuracy_matrix["team_name"]
-    )
-
-    accuracy_matrix = accuracy_matrix.sort_values(
-        ["Best driver", "Best constructor"],
-        ascending=True,
-    )
-
-    fig = px.bar(
-        accuracy_matrix,
-        x=["Best driver", "Best constructor"],
-        y="team_label",
-        orientation="h",
-        barmode="group",
-        text_auto=".1f",
-        color_discrete_map={
-            "Best driver": "#7799BC",
-            "Best constructor": "#2E9D65",
-        },
-        labels={
-            "value": "Weekends selected (%)",
-            "variable": "Asset",
-            "team_label": "Team",
-        },
-    )
-
-    fig.update_traces(
-        texttemplate="%{x:.1f}%",
-        textposition="outside",
-        cliponaxis=False,
-    )
-
-    fig.update_layout(
-        height=max(500, len(accuracy_matrix) * 44 + 100),
-        xaxis_range=[0, 115],
-        yaxis_title=None,
-        legend_title=None,
-        legend=dict(
-            orientation="h",
-            y=1.05,
-            x=0,
-        ),
-        margin=dict(l=10, r=30, t=50, b=20),
-    )
-
-    st.plotly_chart(fig, use_container_width=True)
-
-    st.caption(
-        "Based on original selections and base weekend "
-        "points, before boosts and chip effects. "
-        "Teams are ranked by driver selection accuracy."
-    )
-
-
-    # SELECTION QUALITY
-
-    st.subheader("Share of picks among the top scorers")
-
-    st.caption(
-        "How many of each team's picks were among "
-        "the weekend's strongest performers?"
-    )
-
-    quality_type = st.radio(
-        "Asset type",
-        options=["DRIVER", "CONSTRUCTOR"],
-        format_func=lambda value: value.title() + "s",
-        horizontal=True,
-        key="selection_quality_type",
-    )
-
-    top_n = 5 if quality_type == "DRIVER" else 3
-
-    quality_df = ranked_selections.loc[
-        ranked_selections["asset_type"] == quality_type
+    race_summary = race_summary.loc[
+        (race_summary["picks"] == roster_size)
+        & (race_summary["scored_picks"] == roster_size)
     ].copy()
 
-    quality_df["top_pick"] = (
-        quality_df["performance_rank"] <= top_n
+    race_summary["both_top_selected"] = (
+        race_summary["top_two_picks"] >= 2
     ).astype(int)
 
-    quality_summary = (
-        quality_df.groupby(
+    selection_summary = (
+        race_summary.groupby(
             ["team_name", "team_no"],
             as_index=False,
         )
         .agg(
-            picks=("asset_id", "size"),
-            top_picks=("top_pick", "sum"),
             weekends=("race_number", "nunique"),
+            best_weekends=("best_selected", "sum"),
+            both_top_weekends=("both_top_selected", "sum"),
+            total_points=("points", "sum"),
+            total_picks=("picks", "sum"),
         )
     )
 
-    quality_summary["top_pick_percentage"] = (
+    selection_summary["best_accuracy"] = (
         100
-        * quality_summary["top_picks"]
-        / quality_summary["picks"]
+        * selection_summary["best_weekends"]
+        / selection_summary["weekends"]
     )
 
-    quality_summary["rank"] = (
-        quality_summary["top_pick_percentage"]
-        .rank(method="min", ascending=False)
-        .astype(int)
+    selection_summary["both_top_accuracy"] = (
+        100
+        * selection_summary["both_top_weekends"]
+        / selection_summary["weekends"]
     )
 
-    quality_summary["team_label"] = (
-        quality_summary["rank"].astype(str)
-        + ". "
-        + quality_summary["team_name"]
+    selection_summary["points_per_pick"] = (
+        selection_summary["total_points"]
+        / selection_summary["total_picks"]
     )
 
-    quality_summary = quality_summary.sort_values(
-        "top_pick_percentage"
+        # SELECTED TEAM METRICS
+
+    team_summary = selection_summary.loc[
+        selection_summary["team_name"] == selected_team
+    ]
+
+    if not team_summary.empty:
+
+        my_selection = team_summary.iloc[0]
+
+        weekends = int(my_selection["weekends"])
+
+        col1, col2 = st.columns(2)
+
+        metric_card(
+            col1,
+            f"Highest-scoring {asset_name} selected",
+            f"{int(my_selection['best_weekends'])} / {weekends}",
+            f"{my_selection['best_accuracy']:.0f}% of race weekends",
+        )
+
+        metric_card(
+            col2,
+            "Both top scorers selected",
+            f"{int(my_selection['both_top_weekends'])} / {weekends}",
+            f"{my_selection['both_top_accuracy']:.0f}% of race weekends",
+        )
+
+    else:
+        st.info("No complete scored rosters for this team.")
+        
+    
+    # LEAGUE SELECTION QUALITY
+
+    st.subheader("Picking the best")
+
+    st.markdown(
+        f"**How often did teams select the weekend's "
+        f"highest-scoring {asset_name}?**"
+    )
+
+    chart_df = selection_summary.sort_values(
+        "best_weekends",
+        ascending=True,
     )
 
     fig = px.bar(
-        quality_summary,
-        x="top_pick_percentage",
-        y="team_label",
+        chart_df,
+        x="best_weekends",
+        y="team_name",
         orientation="h",
-        text="top_pick_percentage",
-        hover_data=[
-            "top_picks",
-            "picks",
-            "weekends",
-        ],
+        text="best_weekends",
+        hover_data={
+            "best_accuracy": ":.1f",
+            "weekends": True,
+        },
         labels={
-            "top_pick_percentage": f"Top {top_n} picks (%)",
-            "team_label": "Team",
-            "top_picks": f"Top {top_n} selections",
-            "picks": "Total selections",
-            "weekends": "Weekends played",
+            "best_weekends": "Successful race weekends",
+            "team_name": "Team",
+            "best_accuracy": "Success rate (%)",
+            "weekends": "Eligible races",
         },
     )
 
     fig.update_traces(
-        marker_color="#7799BC",
-        texttemplate="%{x:.1f}%",
+        marker_color=team_bar_colors(chart_df["team_name"]),
+        texttemplate="%{x:.0f}",
         textposition="outside",
         cliponaxis=False,
     )
 
     fig.update_layout(
-        height=max(450, len(quality_summary) * 32 + 100),
-        xaxis_range=[0, 115],
+        height=max(350, len(chart_df) * 30 + 100),
         yaxis_title=None,
-        margin=dict(l=10, r=30, t=20, b=20),
+        margin=dict(l=0, r=20, t=15, b=10),
+        showlegend=False,
+        bargap=0.4,
+        font=dict(size=12),
     )
 
-    st.plotly_chart(fig, use_container_width=True)
-
-    st.caption(
-        f"Percentage of all {quality_type.lower()} picks "
-        f"that finished in the top {top_n} for fantasy points. "
-        "Tied scores receive the same rank."
+    fig.update_xaxes(
+        rangemode="tozero",
+        dtick=5,
+        showgrid=True,
+        gridcolor="rgba(128, 128, 128, 0.15)",
+        zeroline=False,
+        showline=False,
     )
 
+    fig.update_yaxes(
+        categoryorder="array",
+        categoryarray=chart_df["team_name"].tolist(),
+        showgrid=False,
+        ticks="",
+        showline=False,
+    )
 
-    # POPULARITY AND OWNERSHIP
+    st.plotly_chart(
+        fig,
+        use_container_width=True,
+    )
 
-    st.divider()
-    st.subheader("Most popular assets")
+    # ASSET POPULARITY
 
-    asset_type = st.radio(
-        "Asset type",
-        options=["DRIVER", "CONSTRUCTOR"],
-        format_func=lambda value: value.title() + "s",
-        horizontal=True,
+    st.subheader("League mainstays")
+
+    st.markdown(
+        f"**Which {asset_name}s appeared most frequently "
+        "in league teams?**"
     )
 
     asset_df = df.loc[
-        (df["asset_type"] == asset_type)
+        (df["asset_type"] == selection_type)
         & (df["is_active"] == 1)
     ].copy()
 
-
-    if asset_df.empty:
-        st.info("No active assets found.")
-        st.stop()
-
-
-    # SEASON AGGREGATIONS
-
-    summary = (
+    popularity = (
         asset_df.groupby(
             ["asset_id", "asset_label"],
             as_index=False,
@@ -720,40 +699,40 @@ with selection_tab:
         )
     )
 
-    summary["selection_percentage"] = (
+    popularity["ownership"] = (
         100
-        * summary["times_selected"]
-        / summary["opportunities"]
+        * popularity["times_selected"]
+        / popularity["opportunities"].where(
+            popularity["opportunities"] > 0
+        )
     )
 
-    summary = summary.sort_values(
-        "selection_percentage",
-        ascending=False,
+    top_assets = (
+        popularity.nlargest(5, "ownership")
+        .sort_values("ownership")
     )
-
-    top_five = summary.nlargest(
-        5,
-        "selection_percentage",
-    ).sort_values("selection_percentage")
 
     fig = px.bar(
-        top_five,
-        x="selection_percentage",
+        top_assets,
+        x="ownership",
         y="asset_label",
         orientation="h",
-        text="selection_percentage",
-        hover_data=[
-            "times_selected",
-            "opportunities",
-            "races_available",
-        ],
+        text="ownership",
+        hover_data={
+            "ownership": ":.1f",
+            "times_selected": True,
+            "races_available": True,
+        },
         labels={
-            "selection_percentage": "League ownership (%)",
-            "asset_label": "Asset",
+            "ownership": "League ownership (%)",
+            "asset_label": asset_name.title(),
+            "times_selected": "Total selections",
+            "races_available": "Races available",
         },
     )
 
     fig.update_traces(
+        marker_color=NEUTRAL_COLOR,
         texttemplate="%{x:.1f}%",
         textposition="outside",
         cliponaxis=False,
@@ -764,53 +743,15 @@ with selection_tab:
         xaxis_range=[0, 115],
         yaxis_title=None,
         margin=dict(l=10, r=30, t=10, b=20),
+        showlegend=False,
     )
 
-    st.plotly_chart(fig, use_container_width=True)
-
-
-    # OWNERSHIP HEATMAP
-
-    st.subheader("Ownership throughout the season")
-
-    ownership_matrix = asset_df.pivot(
-        index="asset_label",
-        columns="race_label",
-        values="league_selection_percentage",
+    st.plotly_chart(
+        fig,
+        use_container_width=True,
     )
 
-    ownership_matrix = ownership_matrix.reindex(
-        index=summary["asset_label"].tolist(),
-        columns=race_order["race_label"].tolist(),
-    )
-
-    fig = px.imshow(
-        ownership_matrix,
-        aspect="auto",
-        color_continuous_scale="Blues",
-        zmin=0,
-        zmax=100,
-        labels={
-            "x": "Race",
-            "y": "Asset",
-            "color": "Ownership (%)",
-        },
-    )
-
-    fig.update_layout(
-        height=max(400, len(summary) * 25 + 130),
-        xaxis_title=None,
-        yaxis_title=None,
-    )
-
-    fig.update_xaxes(tickangle=-45)
-
-    st.plotly_chart(fig, use_container_width=True)
-
-    st.caption(
-        "Stronger blue indicates higher league ownership. "
-        "Blank cells indicate no active asset record."
-    )
+    st.caption("Ownership across available race weekends.")
 
 
 # 2 - PRICING AND VALUE
