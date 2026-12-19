@@ -758,7 +758,7 @@ with selection_tab:
 
 with pricing_tab:
 
-    tier_order = ["Budget", "Mid-tier", "Premium"]
+    tier_order = ["Premium", "Mid-tier", "Budget"]
     tier_colors = {
         "Budget": "#7799BC",
         "Mid-tier": "#D6A057",
@@ -787,63 +787,63 @@ with pricing_tab:
             "price_tier",
         ] = "Budget"
 
-        race_keys = ["season", "race_number"]
-        team_keys = ["team_name", "team_no"]
-    
-        budget_drivers = tier_prices.loc[
-            (tier_prices["asset_type"] == "DRIVER")
-            & (tier_prices["price_tier"] == "Budget")
-        ].copy()
-    
-        budget_drivers = budget_drivers.merge(
-            performance_df[
-                race_keys + ["asset_id", "detailed_weekend_points"]
-            ],
-            on=race_keys + ["asset_id"],
-            how="inner",
-            validate="one_to_one",
-        ).dropna(subset=["detailed_weekend_points"])
-    
-        original_driver_picks = selections_df.loc[
-            selections_df["is_original_selection"] == 1
-        ].copy()
-    
-        budget_selections = original_driver_picks[
-            team_keys + race_keys + ["asset_id"]
-        ].merge(
-            budget_drivers[
-                race_keys + [
-                    "asset_id",
-                    "value",
-                    "detailed_weekend_points",
-                ]
-            ],
-            on=race_keys + ["asset_id"],
-            how="inner",
-            validate="many_to_one",
+    race_keys = ["season", "race_number"]
+    team_keys = ["team_name", "team_no"]
+
+    budget_drivers = tier_prices.loc[
+        (tier_prices["asset_type"] == "DRIVER")
+        & (tier_prices["price_tier"] == "Budget")
+    ].copy()
+
+    budget_drivers = budget_drivers.merge(
+        performance_df[
+            race_keys + ["asset_id", "detailed_weekend_points"]
+        ],
+        on=race_keys + ["asset_id"],
+        how="inner",
+        validate="one_to_one",
+    ).dropna(subset=["detailed_weekend_points"])
+
+    original_driver_picks = selections_df.loc[
+        selections_df["is_original_selection"] == 1
+    ].copy()
+
+    budget_selections = original_driver_picks[
+        team_keys + race_keys + ["asset_id"]
+    ].merge(
+        budget_drivers[
+            race_keys + [
+                "asset_id",
+                "value",
+                "detailed_weekend_points",
+            ]
+        ],
+        on=race_keys + ["asset_id"],
+        how="inner",
+        validate="many_to_one",
+    )
+
+    budget_selections["positive_pick"] = (
+        budget_selections["detailed_weekend_points"] > 0
+    ).astype(int)
+
+    budget_summary = (
+        budget_selections.groupby(team_keys, as_index=False)
+        .agg(
+            budget_picks=("asset_id", "size"),
+            positive_picks=("positive_pick", "sum"),
+            avg_points=("detailed_weekend_points", "mean"),
+            avg_price=("value", "mean"),
         )
-    
-        budget_selections["positive_pick"] = (
-            budget_selections["detailed_weekend_points"] > 0
-        ).astype(int)
-    
-        budget_summary = (
-            budget_selections.groupby(team_keys, as_index=False)
-            .agg(
-                budget_picks=("asset_id", "size"),
-                positive_picks=("positive_pick", "sum"),
-                avg_points=("detailed_weekend_points", "mean"),
-                avg_price=("value", "mean"),
-            )
-        )
-    
-        budget_summary["positive_rate"] = (
-            100
-            * budget_summary["positive_picks"]
-            / budget_summary["budget_picks"]
-        )
-    
-        # SELECTED TEAM METRICS
+    )
+
+    budget_summary["positive_rate"] = (
+        100
+        * budget_summary["positive_picks"]
+        / budget_summary["budget_picks"]
+    )
+
+    # SELECTED TEAM METRICS
 
     team_budget = budget_summary.loc[
         budget_summary["team_name"] == selected_team
@@ -918,16 +918,38 @@ with pricing_tab:
         "**Season points contributed by each price tier**"
     )
     
-    tier_scope = st.radio(
-        "Assets included", ["All assets", "Drivers", "Constructors"],
-        horizontal=True, key="tier_scope",
-    )
+    filter_col, view_col = st.columns([3, 2])
+
+    with filter_col:
+        tier_scope = st.segmented_control(
+            "Assets included",
+            ["All assets", "Drivers", "Constructors"],
+            default="All assets",
+            selection_mode="single",
+            label_visibility="collapsed",
+            key="tier_scope_segmented",
+        )
+
+    with view_col:
+        contribution_view = st.segmented_control(
+            "Show contributions as",
+            ["Points", "Percentage"],
+            default="Points",
+            selection_mode="single",
+            label_visibility="collapsed",
+            key="tier_contribution_segmented",
+        )
+
+    tier_scope = tier_scope or "All assets"
+    contribution_view = contribution_view or "Points"
+
     if tier_scope != "All assets":
         tier_picks = tier_picks.loc[
             tier_picks["asset_type"] == (
-                "DRIVER" if tier_scope == "Drivers" else "CONSTRUCTOR"
+                "DRIVER" if tier_scope == "Drivers"
+                else "CONSTRUCTOR"
             )
-        ]
+        ].copy()
 
     missing = (
         tier_picks["price_tier"].isna()
@@ -935,23 +957,6 @@ with pricing_tab:
     )
     
     tier_picks = tier_picks.loc[~missing].copy()
-
-    with st.expander("How are price tiers defined?"):
-        st.markdown(
-            """
-            Assets are ranked by price at each race weekend,
-            from cheapest to most expensive.
-
-            | Price tier | Drivers | Constructors |
-            |---|---|---|
-            | Budget | 1st–8th | 1st–4th |
-            | Mid-tier | 9th–15th | 5th–8th |
-            | Premium | 16th onwards | 9th onwards |
-
-            Assets with equal prices share the same rank.
-            All points shown are before boosts and chips.
-            """
-        )
 
     tier_picks["tier_team"] = tier_picks["team_name"]
     duplicate_teams = (
@@ -969,15 +974,54 @@ with pricing_tab:
         tier_season["Total"] = tier_season.sum(axis=1)
         tier_season = tier_season.sort_values("Total").reset_index()
 
+        tier_display = tier_season.copy()
+
+        if contribution_view == "Percentage":
+            tier_display[tier_order] = (
+                tier_display[tier_order]
+                .div(
+                    tier_display["Total"].where(
+                        tier_display["Total"] > 0
+                    ),
+                    axis=0,
+                )
+                * 100
+            )
+
+            axis_label = "Share of net points (%)"
+            bar_text_format = ".0f"
+
+        else:
+            axis_label = "Base fantasy points"
+            bar_text_format = ".0f"
+
         fig = px.bar(
-            tier_season, x=tier_order, y="tier_team", orientation="h",
-            barmode="relative", color_discrete_map=tier_colors,
-            text_auto=".0f", hover_data=["Total"],
+            tier_display,
+            x=tier_order,
+            y="tier_team",
+            orientation="h",
+            barmode="relative",
+            color_discrete_map=tier_colors,
+            text_auto=bar_text_format,
+            hover_data=["Total"],
             labels={
-                "value": "Base fantasy points", "variable": "Price tier",
+                "value": axis_label,
+                "variable": "Price tier",
                 "tier_team": "Team",
             },
         )
+
+        if contribution_view == "Percentage":
+            fig.update_traces(
+                texttemplate="%{x:.0f}%",
+                hovertemplate=(
+                    "%{y}<br>"
+                    "Contribution: %{x:.1f}%"
+                    "<extra>%{fullData.name}</extra>"
+                ),
+            )
+            fig.update_xaxes(ticksuffix="%")
+        
         fig.update_traces(
             textangle=0,
             textposition="inside",
@@ -1022,12 +1066,25 @@ with pricing_tab:
         
     else:
         st.info("No scored selections available for this asset type.")
+            
+    with st.expander("How are price tiers defined?"):
+        st.markdown(
+            """
+            Assets are grouped by their relative price
+            at each race weekend.
 
-    if missing.any():
-            st.caption(
-                f"Excluded {int(missing.sum())} picks without an active "
-                "price tier or detailed score."
-            )
+            | Price tier | Drivers | Constructors |
+            |---|---|---|
+            | Premium | 7 most expensive | 3 most expensive |
+            | Mid-tier | Middle 7 | Middle 4 |
+            | Budget | 8 cheapest | 4 cheapest |
+
+            Equal prices share the same rank, so the number
+            of assets in each tier may vary.
+
+            All points shown are before boosts and chips.
+            """
+        )
             
     st.divider()
 
