@@ -758,8 +758,6 @@ with selection_tab:
 
 with pricing_tab:
 
-    st.subheader("Season points by asset price tier")
-
     tier_order = ["Budget", "Mid-tier", "Premium"]
     tier_colors = {
         "Budget": "#7799BC",
@@ -789,6 +787,121 @@ with pricing_tab:
             "price_tier",
         ] = "Budget"
 
+        race_keys = ["season", "race_number"]
+        team_keys = ["team_name", "team_no"]
+    
+        budget_drivers = tier_prices.loc[
+            (tier_prices["asset_type"] == "DRIVER")
+            & (tier_prices["price_tier"] == "Budget")
+        ].copy()
+    
+        budget_drivers = budget_drivers.merge(
+            performance_df[
+                race_keys + ["asset_id", "detailed_weekend_points"]
+            ],
+            on=race_keys + ["asset_id"],
+            how="inner",
+            validate="one_to_one",
+        ).dropna(subset=["detailed_weekend_points"])
+    
+        original_driver_picks = selections_df.loc[
+            selections_df["is_original_selection"] == 1
+        ].copy()
+    
+        budget_selections = original_driver_picks[
+            team_keys + race_keys + ["asset_id"]
+        ].merge(
+            budget_drivers[
+                race_keys + [
+                    "asset_id",
+                    "value",
+                    "detailed_weekend_points",
+                ]
+            ],
+            on=race_keys + ["asset_id"],
+            how="inner",
+            validate="many_to_one",
+        )
+    
+        budget_selections["positive_pick"] = (
+            budget_selections["detailed_weekend_points"] > 0
+        ).astype(int)
+    
+        budget_summary = (
+            budget_selections.groupby(team_keys, as_index=False)
+            .agg(
+                budget_picks=("asset_id", "size"),
+                positive_picks=("positive_pick", "sum"),
+                avg_points=("detailed_weekend_points", "mean"),
+                avg_price=("value", "mean"),
+            )
+        )
+    
+        budget_summary["positive_rate"] = (
+            100
+            * budget_summary["positive_picks"]
+            / budget_summary["budget_picks"]
+        )
+    
+        # SELECTED TEAM METRICS
+
+    team_budget = budget_summary.loc[
+        budget_summary["team_name"] == selected_team
+    ]
+
+    team_races = original_driver_picks.loc[
+        original_driver_picks["team_name"] == selected_team,
+        "race_number",
+    ].nunique()
+
+    col1, col2, col3 = st.columns(3)
+
+    if not team_budget.empty and team_races > 0:
+
+        my_budget = team_budget.iloc[0]
+
+        metric_card(
+            col1,
+            "Budget drivers per race",
+            f"{my_budget['budget_picks'] / team_races:.1f}",
+            "Average selections",
+        )
+
+        metric_card(
+            col2,
+            "Positive budget picks",
+            f"{my_budget['positive_rate']:.0f}%",
+            f"{int(my_budget['positive_picks'])} of "
+            f"{int(my_budget['budget_picks'])} picks",
+        )
+
+        metric_card(
+            col3,
+            "Points per budget pick",
+            f"{my_budget['avg_points']:.1f}",
+            "Before boosts and chips",
+        )
+
+    else:
+
+        metric_card(
+            col1,
+            "Budget drivers per race",
+            "—",
+        )
+
+        metric_card(
+            col2,
+            "Positive budget picks",
+            "—",
+        )
+
+        metric_card(
+            col3,
+            "Points per budget pick",
+            "—",
+        )
+        
     tier_picks = pd.concat(
         [selections_df, constructor_selections_df], ignore_index=True
     )
@@ -799,6 +912,12 @@ with pricing_tab:
         on=tier_keys, how="left", validate="many_to_one",
     )
 
+    st.subheader("Where did the points come from?")
+
+    st.markdown(
+        "**Season points contributed by each price tier**"
+    )
+    
     tier_scope = st.radio(
         "Assets included", ["All assets", "Drivers", "Constructors"],
         horizontal=True, key="tier_scope",
@@ -814,18 +933,25 @@ with pricing_tab:
         tier_picks["price_tier"].isna()
         | tier_picks["detailed_weekend_points"].isna()
     )
-    if missing.any():
-        st.caption(
-            f"Excluded {int(missing.sum())} picks without an active "
-            "price tier or detailed score."
-        )
+    
     tier_picks = tier_picks.loc[~missing].copy()
 
-    st.caption(
-        "Base points before boosts and chips. Tiers are recalculated "
-        "each race from recorded prices: drivers 1–8 / 9–15 / 16+; "
-        "constructors 1–4 / 5–8 / 9+. Equal prices share a rank."
-    )
+    with st.expander("How are price tiers defined?"):
+        st.markdown(
+            """
+            Assets are ranked by price at each race weekend,
+            from cheapest to most expensive.
+
+            | Price tier | Drivers | Constructors |
+            |---|---|---|
+            | Budget | 1st–8th | 1st–4th |
+            | Mid-tier | 9th–15th | 5th–8th |
+            | Premium | 16th onwards | 9th onwards |
+
+            Assets with equal prices share the same rank.
+            All points shown are before boosts and chips.
+            """
+        )
 
     tier_picks["tier_team"] = tier_picks["team_name"]
     duplicate_teams = (
@@ -852,472 +978,213 @@ with pricing_tab:
                 "tier_team": "Team",
             },
         )
+        fig.update_traces(
+            textangle=0,
+            textposition="inside",
+            insidetextanchor="middle",
+        )
+
+        # Show negative contributions in red
+        for trace in fig.data:
+            trace.marker.color = [
+                "#B84C4C" if points < 0
+                else tier_colors[trace.name]
+                for points in trace.x
+            ]
+
         fig.update_layout(
-            height=max(450, len(tier_season) * 34 + 100),
-            yaxis_title=None, legend_title=None,
-            legend=dict(orientation="h", y=1.05, x=0),
+            height=max(350, len(tier_season) * 30 + 70),
+            yaxis_title=None,
+            legend_title=None,
+            legend=dict(
+                orientation="h",
+                y=1.02,
+                yanchor="bottom",
+                x=0,
+            ),
+            uniformtext_minsize=10,
+            uniformtext_mode="hide",
+            margin=dict(l=10, r=20, t=35, b=20),
+            bargap=0.25,
         )
         fig.update_yaxes(
             categoryorder="array",
             categoryarray=tier_season["tier_team"].tolist(),
         )
+
+        fig.update_xaxes(
+            zeroline=True,
+            zerolinewidth=1,
+            zerolinecolor="#888888",
+        )
+
         st.plotly_chart(fig, use_container_width=True)
-
-        # Compare the evolution of each tier across selected teams.
-        # Calculate per-race and cumulative contributions before filtering
-        # the display, so shares are always relative to the team's total.
-        st.subheader("Compare price-tier contributions over time")
-        tier_teams = sorted(tier_picks["tier_team"].unique())
-        default_teams = [
-            t for t in ["In Search of Lost Sainz", "Ramen Face Racing"]
-            if t in tier_teams
-        ] or tier_teams[:2]
-
-        selected_tier_teams = st.multiselect(
-            "Teams to compare",
-            tier_teams, default=default_teams, key="tier_comparison_teams",
-        )
-        tier_mode = st.radio(
-            "View",
-            ["Cumulative share (%)", "Race share (%)", "Race points", "Cumulative points"],
-            horizontal=True, key="tier_comparison_mode",
-        )
-
-        tier_history = tier_picks.pivot_table(
-            index=["tier_team", "race_number"],
-            columns="price_tier",
-            values="detailed_weekend_points",
-            aggfunc="sum", fill_value=0,
-        ).reindex(columns=tier_order, fill_value=0).sort_index()
-
-        if not selected_tier_teams:
-            st.info("Select at least one team to compare.")
-        else:
-            if tier_mode in ["Cumulative share (%)", "Cumulative points"]:
-                tier_history = tier_history.groupby(level="tier_team").cumsum()
-
-            tier_history["Total"] = tier_history[tier_order].sum(axis=1)
-
-            # A single team can still be viewed as stacked point totals.
-            if len(selected_tier_teams) == 1 and tier_mode in ["Race points", "Cumulative points"]:
-                team_series = tier_history.loc[selected_tier_teams[0]].reset_index()
-                team_series["Race"] = team_series["race_number"].map(race_labels)
-                fig = px.bar(
-                    team_series, x="Race", y=tier_order, barmode="relative",
-                    color_discrete_map=tier_colors, hover_data=["Total"],
-                    labels={"value": "Base fantasy points", "variable": "Price tier"},
-                    category_orders={"Race": race_order["race_label"].tolist()},
-                )
-                fig.update_layout(
-                    height=460, legend_title=None,
-                    legend=dict(orientation="h", y=1.05, x=0),
-                )
-                fig.update_xaxes(tickangle=-45)
-            else:
-                history = tier_history.reset_index()
-                history = history.loc[
-                    history["tier_team"].isin(selected_tier_teams)
-                ].copy()
-                history = history.melt(
-                    id_vars=["tier_team", "race_number", "Total"],
-                    value_vars=tier_order,
-                    var_name="Price tier", value_name="Tier points",
-                )
-                if tier_mode.endswith("(%)"):
-                    history["Contribution"] = (
-                        100 * history["Tier points"]
-                        / history["Total"].where(history["Total"] > 0)
-                    )
-                    axis_title = "Share of net points (%)"
-                else:
-                    history["Contribution"] = history["Tier points"]
-                    axis_title = "Base fantasy points"
-
-                # Keep absent weekends blank (rather than plotting zero).
-                all_races = race_order["race_number"].tolist()
-                compare_grid = pd.MultiIndex.from_product(
-                    [selected_tier_teams, tier_order, all_races],
-                    names=["tier_team", "Price tier", "race_number"],
-                )
-                history = history.set_index(
-                    ["tier_team", "Price tier", "race_number"]
-                ).reindex(compare_grid).reset_index()
-
-                fig = px.line(
-                    history, x="race_number", y="Contribution",
-                    color="tier_team", facet_row="Price tier", markers=True,
-                    category_orders={
-                        "tier_team": selected_tier_teams,
-                        "Price tier": tier_order,
-                    },
-                    labels={
-                        "tier_team": "Team", "race_number": "Race",
-                        "Contribution": axis_title, "Total": "Team total",
-                    },
-                    hover_data={"Tier points": ":.0f", "Total": ":.0f"},
-                    facet_row_spacing=0.07,
-                )
-                fig.update_traces(connectgaps=False)
-                fig.for_each_annotation(
-                    lambda annotation: annotation.update(
-                        text=annotation.text.split("=")[-1],
-                        font=dict(color=tier_colors.get(
-                            annotation.text.split("=")[-1], "#999999"
-                        )),
-                    )
-                )
-                fig.update_yaxes(matches="y", title_text=None)
-                if tier_mode.endswith("(%)"):
-                    fig.update_yaxes(ticksuffix="%")
-                fig.update_xaxes(
-                    tickmode="array", tickvals=all_races,
-                    ticktext=[f"R{r}" for r in all_races],
-                    title_text=None,
-                )
-                fig.update_layout(
-                    height=630,
-                    legend_title=None,
-                    legend=dict(orientation="h", y=1.05, x=0),
-                    margin=dict(l=10, r=55, t=55, b=20),
-                )
-
-            st.plotly_chart(fig, use_container_width=True)
-
-            if tier_mode.endswith("(%)"):
-                st.caption(
-                    "Each line shows the tier’s share of the team’s net points "
-                    f"({'season to date' if tier_mode.startswith('Cumulative') else 'that weekend'}). "
-                    "Negative contributions can put another tier above 100%; "
-                    "shares are blank when the total is zero or negative."
-                )
-            else:
-                st.caption(
-                    "Compare base points from the same price tier across teams. "
-                    "Select just one team to see stacked totals."
-                )
+        
     else:
         st.info("No scored selections available for this asset type.")
 
+    if missing.any():
+            st.caption(
+                f"Excluded {int(missing.sum())} picks without an active "
+                "price tier or detailed score."
+            )
+            
     st.divider()
 
-    # Budget driver choices. Use the same price ranks as the tier chart.
-    st.subheader("How well did teams pick their budget drivers?")
-    st.caption(
-        "Budget = drivers ranked among the eight cheapest each weekend, "
-        "including price ties."
+        # BUDGET DRIVER SELECTION QUALITY
+
+    st.subheader("Making the most of cheaper drivers")
+
+    st.markdown(
+        "**How often did budget driver selections score positive points?**"
     )
 
-    race_keys = ["season", "race_number"]
-    value_df = df.loc[
-        (df["asset_type"] == "DRIVER") & (df["is_active"] == 1),
-        tier_keys + ["asset_label", "race_label", "value",
-                     "league_selection_count", "league_team_count"],
-    ].merge(
-        tier_prices[tier_keys + ["price_rank", "price_tier"]],
-        on=tier_keys, how="inner", validate="one_to_one",
-    ).merge(
-        performance_df[
-            race_keys + ["asset_id", "detailed_weekend_points"]
-        ],
-        on=race_keys + ["asset_id"], how="left", validate="one_to_one",
-    ).dropna(subset=["detailed_weekend_points"])
 
-    # Rank against all active drivers with scores (even if a price is missing).
-    driver_ranks = performance_df.loc[
-        performance_df["detailed_weekend_points"].notna(),
-        race_keys + ["asset_id", "detailed_weekend_points"],
-    ].copy()
-    driver_ranks["points_rank"] = driver_ranks.groupby(race_keys)[
-        "detailed_weekend_points"
-    ].rank(method="min", ascending=False)
-    value_df = value_df.merge(
-        driver_ranks[race_keys + ["asset_id", "points_rank"]],
-        on=race_keys + ["asset_id"], how="left", validate="one_to_one",
-    )
 
-    budget_df = value_df.loc[value_df["price_tier"] == "Budget"].copy()
-    budget_df["best_budget_driver"] = (
-        budget_df["detailed_weekend_points"]
-        == budget_df.groupby(race_keys)["detailed_weekend_points"].transform("max")
-    ).astype(int)
-
-    original_driver_picks = selections_df.loc[
-        selections_df["is_original_selection"] == 1
-    ].copy()
-    team_keys = ["team_name", "team_no"]
-    team_weekends = original_driver_picks.groupby(
-        team_keys, as_index=False,
-    ).agg(weekends=("race_number", "nunique"))
-
-    # Use the same recorded asset price and score as the tier ranking.
-    budget_selections = original_driver_picks[
-        team_keys + race_keys + ["asset_id"]
-    ].merge(
-        budget_df[
-            race_keys + ["asset_id", "asset_label", "value",
-                         "detailed_weekend_points", "best_budget_driver"]
-        ],
-        on=race_keys + ["asset_id"], how="inner", validate="many_to_one",
-    )
-
-    budget_summary = budget_selections.groupby(
-        team_keys, as_index=False,
-    ).agg(
-        budget_picks=("asset_id", "size"),
-        avg_points=("detailed_weekend_points", "mean"),
-        avg_price=("value", "mean"),
-    )
-
-    best_budget_summary = (
-        budget_selections.groupby(
-            team_keys + ["race_number"], as_index=False,
-        ).agg(selected_best=("best_budget_driver", "max"))
-        .groupby(team_keys, as_index=False)
-        .agg(best_budget_weekends=("selected_best", "sum"))
-    )
-
-    budget_summary = team_weekends.merge(
-        budget_summary, on=team_keys, how="left", validate="one_to_one",
-    ).merge(
-        best_budget_summary, on=team_keys, how="left", validate="one_to_one",
-    )
-    budget_summary[["budget_picks", "best_budget_weekends"]] = (
-        budget_summary[["budget_picks", "best_budget_weekends"]].fillna(0)
-    )
-    budget_summary["avg_budget_picks"] = (
-        budget_summary["budget_picks"] / budget_summary["weekends"]
-    )
-    budget_summary["best_budget_accuracy"] = (
-        100 * budget_summary["best_budget_weekends"] / budget_summary["weekends"]
-    )
-
-    winning_picks = budget_selections.loc[
-        budget_selections["best_budget_driver"] == 1
-    ]
-    winning_counts = winning_picks.groupby(
-        team_keys + ["asset_label"], as_index=False,
-    ).agg(times_selected=("race_number", "nunique")).sort_values(
-        ["times_selected", "asset_label"], ascending=[False, True],
-    )
-    winning_counts["driver_summary"] = (
-        winning_counts["asset_label"] + " ×"
-        + winning_counts["times_selected"].astype(str)
-    )
-    winning_summary = winning_counts.groupby(
-        team_keys, as_index=False,
-    ).agg(winning_drivers=("driver_summary", ", ".join))
-    budget_summary = budget_summary.merge(
-        winning_summary, on=team_keys, how="left", validate="one_to_one",
-    )
-    budget_summary["winning_drivers"] = budget_summary["winning_drivers"].fillna("None")
-
-    budget_summary["budget_rank"] = (
-        budget_summary["best_budget_accuracy"].rank(method="min", ascending=False)
-        .astype(int)
-    )
     chart_df = budget_summary.sort_values(
-        ["best_budget_accuracy", "team_name"], ascending=[True, False],
+        "positive_rate"
     ).copy()
-    chart_df["team_label"] = (
-        chart_df["budget_rank"].astype(str) + ". " + chart_df["team_name"]
-    )
 
-    st.markdown(f"#### Picking the best budget driver — {SEASON} season")
-    fig = px.bar(
-        chart_df, x="best_budget_accuracy", y="team_label",
-        orientation="h", text="best_budget_accuracy",
-        hover_data=["best_budget_weekends", "weekends", "winning_drivers"],
-        labels={
-            "best_budget_accuracy": "Weekends with best budget driver (%)",
-            "team_label": "Team", "best_budget_weekends": "Successful weekends",
-            "weekends": "Weekends played", "winning_drivers": "Drivers selected",
-        },
-    )
-    fig.update_traces(
-        marker_color=tier_colors["Budget"], texttemplate="%{x:.1f}%",
-        textposition="outside", cliponaxis=False,
-    )
-    fig.update_yaxes(
-        categoryorder="array", categoryarray=chart_df["team_label"].tolist(),
-    )
-    fig.update_layout(
-        height=max(450, len(chart_df) * 32 + 100), xaxis_range=[0, 115],
-        yaxis_title=None, margin=dict(l=10, r=30, t=20, b=20),
-    )
-    st.plotly_chart(fig, use_container_width=True)
+    if not chart_df.empty:
+
+        fig = px.bar(
+            chart_df,
+            x="positive_rate",
+            y="team_name",
+            orientation="h",
+            text="positive_rate",
+            hover_data={
+                "positive_picks": True,
+                "budget_picks": True,
+                "avg_points": ":.1f",
+                "avg_price": ":.1f",
+            },
+            labels={
+                "positive_rate": "Positive picks (%)",
+                "team_name": "Team",
+                "positive_picks": "Positive picks",
+                "budget_picks": "Total budget picks",
+                "avg_points": "Points per pick",
+                "avg_price": "Average price ($m)",
+            },
+        )
+
+        fig.update_traces(
+            marker_color=team_bar_colors(
+                chart_df["team_name"]
+            ),
+            texttemplate="%{x:.0f}%",
+            textposition="outside",
+            cliponaxis=False,
+        )
+
+        fig.update_yaxes(
+            categoryorder="array",
+            categoryarray=chart_df["team_name"].tolist(),
+        )
+
+        fig.update_layout(
+            height=max(350, len(chart_df) * 30 + 100),
+            xaxis_range=[0, 115],
+            yaxis_title=None,
+            margin=dict(l=10, r=30, t=20, b=20),
+            bargap=0.4,
+        )
+
+        st.plotly_chart(fig, use_container_width=True)
+
+    else:
+        st.info("No scored budget driver selections available.")
+
     st.caption(
-        "A weekend counts once if a team owned at least one of the "
-        "highest-scoring budget drivers, including ties."
+        "Budget picks: selections from the eight cheapest "
+        "active drivers each weekend, including price ties. "
+        "Each driver selection counts once per weekend. "
+        "Positive picks score more than zero points."
     )
+    
+    # BUDGET DRIVER COMPARISON TABLE
 
     st.markdown("#### Budget driver choices by team")
-    budget_table = budget_summary.sort_values(
-        ["avg_points", "team_name"], ascending=[False, True],
-    )[
-        ["team_name", "avg_budget_picks", "avg_price",
-         "avg_points", "winning_drivers"]
+
+    team_weekends = (
+        original_driver_picks.groupby(
+            team_keys, as_index=False
+        )
+        .agg(
+            weekends=("race_number", "nunique")
+        )
+    )
+
+    budget_table = team_weekends.merge(
+        budget_summary,
+        on=team_keys,
+        how="left",
+        validate="one_to_one",
+    )
+
+    budget_table["budget_picks"] = (
+        budget_table["budget_picks"].fillna(0).astype(int)
+    )
+
+    budget_table["picks_per_race"] = (
+        budget_table["budget_picks"]
+        / budget_table["weekends"]
+    )
+
+    budget_table = budget_table.sort_values(
+        "positive_rate",
+        ascending=False,
+    )
+
+    budget_table = budget_table[
+        [
+            "team_name",
+            "budget_picks",
+            "picks_per_race",
+            "positive_rate",
+            "avg_points",
+            "avg_price",
+        ]
     ].rename(columns={
         "team_name": "Team",
-        "avg_budget_picks": "Picks / race",
-        "avg_price": "Avg. price ($m)",
+        "budget_picks": "Season picks",
+        "picks_per_race": "Picks / race",
+        "positive_rate": "Positive picks (%)",
         "avg_points": "Pts / pick",
-        "winning_drivers": "Best budget drivers picked",
+        "avg_price": "Avg. price ($m)",
     })
+
+    def highlight_budget_team(row):
+        if row["Team"] == selected_team:
+            return [
+                "background-color: rgba(233, 180, 76, 0.15);"
+            ] * len(row)
+        return [""] * len(row)
+
+    styled_budget_table = (
+        budget_table.style
+        .apply(highlight_budget_team, axis=1)
+        .format({
+            "Season picks": "{:.0f}",
+            "Picks / race": "{:.1f}",
+            "Positive picks (%)": "{:.0f}%",
+            "Pts / pick": "{:.1f}",
+            "Avg. price ($m)": "{:.1f}",
+        }, na_rep="—")
+    )
+
     st.dataframe(
-        budget_table.round(2), hide_index=True, use_container_width=True,
+        styled_budget_table,
+        hide_index=True,
+        use_container_width=True,
+        height=35 * (len(budget_table) + 1) + 3,
         column_config={
-            "Team": st.column_config.TextColumn("Team", pinned=True),
-            "Best budget drivers picked": st.column_config.TextColumn(
-                "Best budget drivers picked", width="large",
+            "Team": st.column_config.TextColumn(
+                "Team", pinned=True
             ),
         },
     )
-    st.caption(
-        "Ranked by points per budget pick. Picks / race shows how many "
-        "budget drivers each team used; the final column lists the "
-        "weekend-winning budget drivers it actually picked."
-    )
-
-    st.divider()
-    st.subheader("When did budget drivers deliver?")
-
-    if budget_df.empty:
-        st.info("No scored budget drivers are available.")
-    else:
-        # Every eligible budget-driver weekend in one chart.
-        # Stars identify the best-scoring budget driver(s) of that round.
-        budget_winners = budget_df.loc[
-            budget_df["best_budget_driver"] == 1
-        ].copy()
-        driver_order = (
-            budget_df.groupby("asset_label", as_index=False)
-            .agg(wins=("best_budget_driver", "sum"),
-                 avg_points=("detailed_weekend_points", "mean"))
-            .sort_values(["wins", "avg_points", "asset_label"],
-                         ascending=[False, False, True])["asset_label"].tolist()
-        )
-        heat_races = race_order["race_label"].tolist()
-        budget_df["heat_text"] = [
-            f"{points:.0f}{' ★' if winner else ''}"
-            for points, winner in zip(
-                budget_df["detailed_weekend_points"],
-                budget_df["best_budget_driver"],
-            )
-        ]
-
-        def budget_matrix(column):
-            return budget_df.pivot(
-                index="asset_label", columns="race_label", values=column,
-            ).reindex(index=driver_order, columns=heat_races)
-
-        points_matrix = budget_matrix("detailed_weekend_points")
-        cell_text = budget_matrix("heat_text").fillna("")
-        max_abs = max(1.0, float(budget_df["detailed_weekend_points"].abs().max()))
-        # A custom hover gives price, scoring rank and league owners.
-        price_matrix = budget_matrix("value")
-        rank_matrix = budget_matrix("points_rank")
-        owners_matrix = budget_matrix("league_selection_count")
-        teams_matrix = budget_matrix("league_team_count")
-        custom_data = [
-            [
-                [matrix.iat[i, j] for matrix in
-                 [price_matrix, rank_matrix, owners_matrix, teams_matrix]]
-                for j in range(len(heat_races))
-            ]
-            for i in range(len(driver_order))
-        ]
-
-        fig = go.Figure(go.Heatmap(
-            x=heat_races, y=driver_order, z=points_matrix.to_numpy(),
-            text=cell_text.to_numpy(), texttemplate="%{text}",
-            textfont=dict(size=10, color="white"), customdata=custom_data,
-            zmin=-max_abs, zmax=max_abs, zmid=0,
-            colorscale=[[0, "#B84C4C"], [0.5, "#30343B"], [1, "#2E9D65"]],
-            colorbar=dict(title="Points"),
-            hoverongaps=False,
-            hovertemplate=(
-                "%{y} · %{x}<br>Points: %{z:.0f}"
-                "<br>Price: $%{customdata[0]:.1f}m"
-                "<br>Overall driver rank: %{customdata[1]:.0f}"
-                "<br>League owners: %{customdata[2]:.0f}/%{customdata[3]:.0f}"
-                "<extra></extra>"
-            ),
-        ))
-        fig.update_layout(
-            height=max(460, len(driver_order) * 28 + 170),
-            margin=dict(l=10, r=20, t=20, b=30),
-        )
-        fig.update_yaxes(autorange="reversed")
-        fig.update_xaxes(tickangle=-45, side="bottom")
-        st.plotly_chart(fig, use_container_width=True)
-        st.caption(
-            "Numbers are base weekend points. ★ marks the best budget "
-            "driver(s) that race. Blanks mean the driver was outside "
-            "the budget tier, inactive or lacked a recorded score."
-        )
-
-        st.markdown("#### Most frequent best budget drivers")
-        best_budget_drivers = budget_winners.groupby(
-            "asset_label", as_index=False,
-        ).agg(
-            wins=("race_number", "nunique"),
-            avg_price=("value", "mean"),
-            avg_points=("detailed_weekend_points", "mean"),
-            owners=("league_selection_count", "sum"),
-            opportunities=("league_team_count", "sum"),
-        )
-        best_budget_drivers["ownership"] = (
-            100 * best_budget_drivers["owners"]
-            / best_budget_drivers["opportunities"].where(
-                best_budget_drivers["opportunities"] > 0
-            )
-        )
-        best_budget_drivers = best_budget_drivers.sort_values(
-            ["wins", "avg_points"], ascending=[False, False],
-        )[
-            ["asset_label", "wins", "avg_price", "avg_points", "ownership"]
-        ].rename(columns={
-            "asset_label": "Driver", "wins": "Times best",
-            "avg_price": "Avg. price ($m)", "avg_points": "Avg. points",
-            "ownership": "League owned (%)",
-        })
-        st.dataframe(
-            best_budget_drivers.round(1), hide_index=True, use_container_width=True,
-        )
-        st.caption(
-            "Price, points and ownership refer only to weekends "
-            "when the driver was the best budget pick."
-        )
-
-        st.markdown("#### Budget drivers who finished in the overall top 10")
-        standouts = budget_df.loc[budget_df["points_rank"] <= 10].sort_values(
-            ["points_rank", "detailed_weekend_points", "race_number"],
-            ascending=[True, False, True],
-        )
-        col1, col2, col3 = st.columns(3)
-        col1.metric("Top 10 finishes", len(standouts))
-        col2.metric("Top 5 finishes", int((standouts["points_rank"] <= 5).sum()))
-        col3.metric(
-            "Missed by the whole league",
-            int((standouts["league_selection_count"] == 0).sum()),
-        )
-        if standouts.empty:
-            st.info("No budget drivers finished in the overall top 10.")
-        else:
-            st.dataframe(
-                standouts[
-                    ["race_label", "asset_label", "value",
-                     "detailed_weekend_points", "points_rank",
-                     "league_selection_count"]
-                ].rename(columns={
-                    "race_label": "Race", "asset_label": "Driver",
-                    "value": "Price ($m)", "detailed_weekend_points": "Points",
-                    "points_rank": "Overall rank",
-                    "league_selection_count": "League owners",
-                }),
-                hide_index=True, use_container_width=True,
-            )
-
 
 # 3 - CAPTAINCY
 
