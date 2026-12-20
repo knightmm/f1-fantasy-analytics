@@ -237,9 +237,10 @@ with pricing_tab:
 
 with captaincy_tab:
     render_boost(
+        df=df,
         captaincy_df=captaincy_df,
         performance_df=performance_df,
         selections_df=selections_df,
-        race_labels=race_labels,
         race_order=race_order,
+        selected_team=selected_team,
     )

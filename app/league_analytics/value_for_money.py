@@ -5,6 +5,7 @@ import plotly.express as px
 from league_analytics.shared import (
     metric_card,
     team_bar_colors,
+    highlight_team_row,
 )
 
 
@@ -471,16 +472,15 @@ def render_value_for_money(
         "avg_price": "Avg. price ($m)",
     })
 
-    def highlight_budget_team(row):
-        if row["Team"] == selected_team:
-            return [
-                "background-color: rgba(233, 180, 76, 0.15);"
-            ] * len(row)
-        return [""] * len(row)
+
 
     styled_budget_table = (
-        budget_table.style
-        .apply(highlight_budget_team, axis=1)
+        budget_table.style.apply(
+    highlight_team_row,
+    axis=1,
+    selected_team=selected_team,
+    team_column="Team",
+)
         .format({
             "Season picks": "{:.0f}",
             "Picks / race": "{:.1f}",
