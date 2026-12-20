@@ -199,15 +199,6 @@ selection_tab, pricing_tab, captaincy_tab, dnf_tab = st.tabs(
 )
 
 
-# DNFs AND NON-CLASSIFICATIONS
-
-with dnf_tab:
-    render_dnfs(
-        decisions_df=decisions_df,
-        selections_df=selections_df,
-    )
-
-
 # 1 - ASSET SELECTION
 
 with selection_tab:
@@ -240,6 +231,17 @@ with captaincy_tab:
         df=df,
         captaincy_df=captaincy_df,
         performance_df=performance_df,
+        selections_df=selections_df,
+        race_order=race_order,
+        selected_team=selected_team,
+    )
+
+
+# DNFs AND NON-CLASSIFICATIONS
+
+with dnf_tab:
+    render_dnfs(
+        decisions_df=decisions_df,
         selections_df=selections_df,
         race_order=race_order,
         selected_team=selected_team,
