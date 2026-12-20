@@ -29,8 +29,8 @@ def metric_card(column, label, value, caption=None):
 
             if caption:
                 st.caption(caption)
-                
-                
+
+
 def highlight_team_row(row, selected_team, team_column="team_name"):
     style = (
         f"background-color: {TEAM_ROW_HIGHLIGHT}"

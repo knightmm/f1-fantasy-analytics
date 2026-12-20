@@ -95,8 +95,8 @@ def save_detailed_team_raw(data, user_guid, team_no, race_number):
 
     with open(file_path, "w") as f:
         json.dump(data, f, indent=2)
-        
-        
+
+
 # Asset-level season statistics
 def get_asset_stats_raw_path(season, asset_id):
     return os.path.join(

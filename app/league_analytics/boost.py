@@ -278,7 +278,7 @@ def render_boost(
     driver_prices = driver_prices.rename(
         columns={"value": "driver_price"}
     )
-    
+
     overall_best = performance_df.loc[
         (performance_df["has_scoring_events"] == 1)
         & performance_df["detailed_weekend_points"].notna()
@@ -353,7 +353,7 @@ def render_boost(
             "already_owned",
         ]
     ]
-    
+
     # Identify the highest-scoring drivers in the selected roster.
 
     roster_best = selections_df.loc[
@@ -429,8 +429,8 @@ def render_boost(
         how="left",
         validate="one_to_one",
     )
-    
-    
+
+
     def driver_and_points(name, points, price=None):
         if pd.isna(name) or pd.isna(points):
             return "—"
@@ -495,14 +495,14 @@ def render_boost(
         team_history["overall_best_price"]
         - team_history["captain_price"]
     ).round(1)
-    
+
     owned_best = team_history["selected_overall_best"] == 1
 
     team_history.loc[
         team_history["already_owned"],
         "Price Δ",
     ] = float("nan")
-    
+
     team_history = team_history.sort_values(
         ["Roster gap", "Race gap", "race_number"],
         ascending=[False, False, True],
@@ -511,7 +511,7 @@ def render_boost(
     st.caption(
         f"{selected_team} · Largest roster gaps first."
     )
-    
+
     def highlight_owned_driver(row):
         styles = [""] * len(row)
 

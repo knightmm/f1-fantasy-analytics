@@ -68,8 +68,8 @@ def main():
         load_asset_session_events(PROCESSED_DIR, con)
 
         validate_database(con)
-        
-        
+
+
 def load_asset_session_events(processed_dir, con):
 
     filepath = os.path.join(

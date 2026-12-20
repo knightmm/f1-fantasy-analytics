@@ -566,6 +566,3 @@ FROM eligible_captaincy AS e
 LEFT JOIN races AS r
     ON e.season = r.season
     AND e.race_number = r.race_number;
-
-
-
