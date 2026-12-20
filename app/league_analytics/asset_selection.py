@@ -105,7 +105,8 @@ def render_asset_selection(
     ].copy()
 
     race_summary["both_top_selected"] = (
-        race_summary["top_two_picks"] >= 2
+        (race_summary["top_two_picks"] >= 2)
+        & (race_summary["best_selected"] == 1)
     ).astype(int)
 
     selection_summary = (
