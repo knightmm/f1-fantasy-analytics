@@ -16,13 +16,17 @@ def render_asset_selection(
     constructor_selections_df,
     selected_team,
 ):
-    selection_type = st.radio(
+    selection_type = st.segmented_control(
         "Asset type",
         options=["DRIVER", "CONSTRUCTOR"],
         format_func=lambda value: value.title() + "s",
-        horizontal=True,
+        default="DRIVER",
+        selection_mode="single",
+        label_visibility="collapsed",
         key="selection_asset_type",
     )
+
+    selection_type = selection_type or "DRIVER"
 
     is_driver = selection_type == "DRIVER"
 
