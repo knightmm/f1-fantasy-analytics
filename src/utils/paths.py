@@ -95,3 +95,25 @@ def save_detailed_team_raw(data, user_guid, team_no, race_number):
 
     with open(file_path, "w") as f:
         json.dump(data, f, indent=2)
+
+
+# Asset-level season statistics
+def get_asset_stats_raw_path(season, asset_id):
+    return os.path.join(
+        "data",
+        "raw",
+        f"asset_stats_{season}_{asset_id}.json"
+    )
+
+
+def save_asset_stats_raw(data, season, asset_id):
+    file_path = get_asset_stats_raw_path(season, asset_id)
+
+    os.makedirs(os.path.dirname(file_path), exist_ok=True)
+
+    temporary_path = file_path + ".tmp"
+
+    with open(temporary_path, "w") as f:
+        json.dump(data, f, indent=2)
+
+    os.replace(temporary_path, file_path)

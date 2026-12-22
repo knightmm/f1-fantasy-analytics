@@ -64,7 +64,140 @@ def main():
         chips_df.to_sql("chips", con, if_exists="replace", index=False)
         print(f"Loaded chips table: {len(chips_df)} rows")
 
+        # Load detailed asset scoring events
+        load_asset_session_events(PROCESSED_DIR, con)
+
         validate_database(con)
+
+
+def load_asset_session_events(processed_dir, con):
+
+    filepath = os.path.join(
+        processed_dir,
+        "asset_session_event_2026.csv",
+    )
+
+    events_df = pd.read_csv(
+        filepath,
+        dtype={
+            "frequency_raw": str,
+            "frequency_numeric": "Int64",
+        },
+        keep_default_na=False,
+        na_values=[""],
+    )
+
+    columns = [
+        "season",
+        "race_number",
+        "session_id",
+        "session_type",
+        "asset_id",
+        "asset_type",
+        "event_name",
+        "event_key",
+        "frequency_raw",
+        "frequency_numeric",
+        "points",
+    ]
+
+    # Convert Pandas missing values to SQL NULL.
+    events_df = events_df[columns].astype(object)
+    events_df = events_df.where(
+        pd.notna(events_df),
+        None,
+    )
+
+    rows = list(
+        events_df.itertuples(
+            index=False,
+            name=None,
+        )
+    )
+
+    con.execute("SAVEPOINT load_asset_events")
+
+    try:
+
+        con.execute("""
+            DROP TABLE IF EXISTS asset_session_event
+        """)
+
+        con.execute("""
+            CREATE TABLE asset_session_event (
+                season INTEGER NOT NULL,
+                race_number INTEGER NOT NULL,
+                session_id INTEGER NOT NULL,
+                session_type TEXT NOT NULL,
+                asset_id INTEGER NOT NULL,
+                asset_type TEXT NOT NULL,
+                event_name TEXT NOT NULL,
+                event_key TEXT NOT NULL,
+                frequency_raw TEXT NOT NULL,
+                frequency_numeric INTEGER,
+                points REAL NOT NULL,
+
+                PRIMARY KEY (
+                    season,
+                    session_id,
+                    asset_id,
+                    event_key
+                ),
+
+                CHECK (
+                    asset_type IN (
+                        'DRIVER',
+                        'CONSTRUCTOR'
+                    )
+                )
+            )
+        """)
+
+        con.executemany("""
+            INSERT INTO asset_session_event (
+                season,
+                race_number,
+                session_id,
+                session_type,
+                asset_id,
+                asset_type,
+                event_name,
+                event_key,
+                frequency_raw,
+                frequency_numeric,
+                points
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, rows)
+
+        con.execute("""
+            CREATE INDEX idx_asset_event_race
+            ON asset_session_event (
+                season,
+                race_number,
+                asset_id
+            )
+        """)
+
+        con.execute("RELEASE SAVEPOINT load_asset_events")
+
+    except Exception:
+
+        con.execute(
+            "ROLLBACK TO SAVEPOINT load_asset_events"
+        )
+
+        con.execute(
+            "RELEASE SAVEPOINT load_asset_events"
+        )
+
+        raise
+
+    print(
+        f"Loaded asset_session_event table: "
+        f"{len(rows)} rows"
+    )
+
 
 if __name__ == "__main__":
     main()
